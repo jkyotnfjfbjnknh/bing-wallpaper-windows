@@ -19,6 +19,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import queue
 import sys
 import threading
 import webbrowser
@@ -28,7 +29,7 @@ from bing_core import KEEP_DAYS, list_local, load_metadata, parse_copyright, syn
 
 APP_NAME = "BingWallpaper"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 WINDOW_TITLE = f"Bing 4K 壁纸 - 最近7天  v{VERSION}"
 MUTEX_NAME = r"Local\BingWallpaperSingleInstanceMutex"
 _mutex_handle = None
@@ -342,6 +343,14 @@ def run_gui() -> None:
         info_file.set(f"文件：{p.name}，{p.stat().st_size / 1024 / 1024:.1f} MB{extra}")
         info_link.set("详情链接：点击打开必应详情页" if info.get("copyrightlink") else "详情链接：（同步后可用）")
         refresh_thumbs()
+        _tray = state.get("tray") or {}
+        if _tray.get("icon") is not None and state.get("make_tray_image"):
+            try:
+                _img = state["make_tray_image"]()
+                if _img is not None:
+                    _tray["icon"].icon = _img
+            except Exception:
+                pass
         if apply:
             if set_wallpaper(p):
                 status_var.set(f"已设为桌面壁纸：{p.name}")
@@ -409,6 +418,89 @@ def run_gui() -> None:
 
     root.bind("<Left>", lambda e: go(-1))
     root.bind("<Right>", lambda e: go(1))
+
+    # --- System tray: closing the window only hides it to the tray.
+    # The tray menu's Exit item is the only way to really quit, and
+    # double-clicking the tray icon shows the window again. ---
+    tray_events: "queue.SimpleQueue[str]" = queue.SimpleQueue()
+    tray = {"icon": None, "notified": False}
+
+    def make_tray_image():
+        if has_pil:
+            p = current_path()
+            if p is not None:
+                try:
+                    img = Image.open(p).convert("RGB")
+                    img.thumbnail((64, 64))
+                    return img
+                except Exception:
+                    pass
+            img = Image.new("RGB", (64, 64), (43, 124, 211))
+            return img
+        return None
+
+    def hide_to_tray():
+        root.withdraw()
+        icon = tray["icon"]
+        if icon is not None and not tray["notified"]:
+            tray["notified"] = True
+            try:
+                icon.notify("已最小化到托盘。双击托盘图标显示窗口，右键选「退出」才关闭。", "Bing 4K 壁纸")
+            except Exception:
+                pass
+
+    def show_window():
+        root.deiconify()
+        root.state("normal")
+        root.lift()
+        root.focus_force()
+
+    def quit_app():
+        icon = tray["icon"]
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+            tray["icon"] = None
+        root.destroy()
+
+    def poll_tray_events():
+        try:
+            while True:
+                event = tray_events.get_nowait()
+                if event == "show":
+                    show_window()
+                elif event == "quit":
+                    quit_app()
+                    return
+        except queue.Empty:
+            pass
+        try:
+            root.after(150, poll_tray_events)
+        except Exception:
+            pass
+
+    try:
+        import pystray
+        _img = make_tray_image()
+        if _img is None:
+            raise RuntimeError("no tray image")
+        tray["icon"] = pystray.Icon(
+            APP_NAME, _img, "Bing 4K 壁纸 - 最近7天",
+            menu=pystray.Menu(
+                # default item: activated by double-clicking the tray icon
+                pystray.MenuItem("显示窗口", lambda icon, item: tray_events.put("show"), default=True),
+                pystray.MenuItem("退出", lambda icon, item: tray_events.put("quit")),
+            ))
+        tray["icon"].run_detached()
+        root.protocol("WM_DELETE_WINDOW", hide_to_tray)
+        root.after(150, poll_tray_events)
+        state["tray"] = tray
+        state["make_tray_image"] = make_tray_image
+    except Exception:
+        # No tray available (non-Windows test env etc.): close means quit
+        root.protocol("WM_DELETE_WINDOW", root.destroy)
 
     show_info(apply=False)
     root.after(400, do_sync)
