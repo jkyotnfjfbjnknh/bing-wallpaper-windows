@@ -18,6 +18,7 @@
 - 软件内用「上一张 / 下一张」按钮或键盘左右方向键，在最近 7 天图片之间切换，
   切换后立即设为桌面壁纸
 - 可勾选开机自启：登录 Windows 后在后台同步并设置当天壁纸，不弹窗口
+- 单实例：已经打开时再双击，不会多开一个，而是把已打开的窗口调到最前面
 - 市场可选 `en-US` / `zh-CN`
 
 ## 使用
@@ -27,6 +28,16 @@
 - 左右切换：按钮或 `←` / `→`
 - 立即同步：重新拉取最近 7 天并设置今日壁纸
 - 开机自启：勾选后写入当前用户注册表 `HKCU\...\Run`，取消勾选即移除
+
+## 本地编译
+
+```bat
+pip install -r requirements.txt
+pyinstaller --onefile --windowed --name BingWallpaper --collect-all PIL main.py
+```
+
+产物在 `dist\BingWallpaper.exe`。GitHub Actions 会在推送 `v*` 标签或手动触发时
+自动在 Windows 上编译并发布到 Release 页。
 
 ## 结构
 
