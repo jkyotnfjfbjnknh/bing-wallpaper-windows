@@ -31,9 +31,28 @@ class WallpaperInfo:
     copyright: str
     url_uhd: str
     filename: str    # YYYY-MM-DD.jpg
+    copyrightlink: str = ""
 
     def to_dict(self):
         return asdict(self)
+
+
+def parse_copyright(copyright_text: str) -> tuple[str, str]:
+    """Split a Bing copyright string into (description/location, author).
+
+    Format: "Emperor penguins, Queen Maud Land, Antarctica
+             (© Stefan Christmann/Nature Picture Library)"
+    Returns ("Emperor penguins, Queen Maud Land, Antarctica",
+             "Stefan Christmann/Nature Picture Library")
+    """
+    text = (copyright_text or "").strip()
+    if "(©" in text:
+        desc, rest = text.split("(©", 1)
+        author = rest.rstrip(")").strip()
+        return desc.strip(), author
+    if "(c)" in text.lower():
+        return text, ""
+    return text, ""
 
 
 def _get(url: str, timeout: int = 30) -> bytes:
@@ -67,6 +86,7 @@ def fetch_recent(mkt: str = "en-US", days: int = KEEP_DAYS) -> list[WallpaperInf
             copyright=img.get("copyright", "") or "",
             url_uhd=uhd_url,
             filename=f"{date_str}.jpg",
+            copyrightlink=img.get("copyrightlink", "") or "",
         ))
     infos.sort(key=lambda x: x.date)  # oldest -> newest
     return infos
