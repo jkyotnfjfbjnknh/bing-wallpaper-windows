@@ -28,16 +28,6 @@
 - 立即同步：重新拉取最近 7 天并设置今日壁纸
 - 开机自启：勾选后写入当前用户注册表 `HKCU\...\Run`，取消勾选即移除
 
-## 本地编译
-
-```bat
-pip install -r requirements.txt
-pyinstaller --onefile --windowed --name BingWallpaper --collect-all PIL main.py
-```
-
-产物在 `dist\BingWallpaper.exe`。GitHub Actions 会在推送 `v*` 标签或手动触发时
-自动在 Windows 上编译并发布到 Release 页。
-
 ## 结构
 
 - `main.py` - Windows 界面、设置壁纸、开机自启
