@@ -39,15 +39,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'v1.0.0' || github.ref_name }}
-          name: BingWallpaper ${{ github.ref_name == 'main' && 'v1.0.0' || github.ref_name }}
+          tag_name: ${{ github.ref_name == 'main' && 'v1.1.0' || github.ref_name }}
+          name: BingWallpaper ${{ github.ref_name == 'main' && 'v1.1.0' || github.ref_name }}
           body: |
-            Bing 4K desktop wallpaper for Windows 10.
+            Bing 4K desktop wallpaper for Windows 10. Portable single exe, no installation, double-click to run.
 
             - Downloads the last 7 days of Bing wallpapers in 4K UHD (3840x2160)
             - Keeps only the last 7 days locally, older pictures are deleted automatically
             - Automatically sets today's picture as desktop wallpaper
-            - Left / Right buttons and arrow keys switch between the 7 pictures and apply them
+            - Main area split in two: left shows the 7 thumbnails (click one to set it as wallpaper), right shows the selected picture's info (title, description/location, author) with a clickable detail link that opens in the browser
+            - Left / Right buttons and arrow keys also switch between the 7 pictures and apply them
             - Optional start-at-login (background sync + set today's wallpaper)
 
             Download BingWallpaper.exe below and run it. No installation needed.
