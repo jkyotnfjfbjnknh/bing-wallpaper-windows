@@ -28,7 +28,47 @@ from bing_core import KEEP_DAYS, list_local, load_metadata, parse_copyright, syn
 
 APP_NAME = "BingWallpaper"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
+WINDOW_TITLE = f"Bing 4K 壁纸 - 最近7天  v{VERSION}"
+MUTEX_NAME = r"Local\BingWallpaperSingleInstanceMutex"
+_mutex_handle = None
+
+
+def acquire_single_instance() -> bool:
+    """True if this is the only GUI instance; False if one is already running.
+
+    Uses a named mutex held for the whole process lifetime (the OS releases
+    it automatically when the process exits).
+    """
+    global _mutex_handle
+    if sys.platform != "win32":
+        return True
+    try:
+        handle = ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX_NAME)
+        if not handle:
+            return True
+        _mutex_handle = handle
+        ERROR_ALREADY_EXISTS = 183
+        return ctypes.windll.kernel32.GetLastError() != ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
+def show_existing_window() -> None:
+    """Bring the already-running instance's window to the front."""
+    if sys.platform != "win32":
+        return
+    import time
+    user32 = ctypes.windll.user32
+    SW_RESTORE = 9
+    for _ in range(20):  # first instance may still be creating its window
+        hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+        if hwnd:
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+            return
+        time.sleep(0.25)
 
 
 def appdata_dir() -> Path:
@@ -149,7 +189,7 @@ def run_gui() -> None:
     folder.mkdir(parents=True, exist_ok=True)
 
     root = tk.Tk()
-    root.title(f"Bing 4K 壁纸 - 最近7天  v{VERSION}")
+    root.title(WINDOW_TITLE)
     root.geometry("1120x640")
     root.minsize(900, 520)
 
@@ -378,5 +418,9 @@ def run_gui() -> None:
 if __name__ == "__main__":
     if "--background" in sys.argv:
         do_background_sync()
+    elif not acquire_single_instance():
+        # Already open: show the existing window instead of a second copy
+        show_existing_window()
+        sys.exit(0)
     else:
         run_gui()
