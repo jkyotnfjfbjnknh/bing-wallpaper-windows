@@ -25,8 +25,11 @@ jobs:
           pip install -r requirements.txt
 
       - name: Build exe with PyInstaller
+        # Slim build: no --collect-all PIL. Only JPEG/PNG decoding is used,
+        # so the big unused Pillow plugins (AVIF, WebP, FreeType font
+        # rendering, colour management, drawing) are excluded.
         run: |
-          pyinstaller --onefile --windowed --name BingWallpaper --collect-all PIL main.py
+          pyinstaller --onefile --windowed --name BingWallpaper --exclude-module PIL.AvifImagePlugin --exclude-module PIL.WebPImagePlugin --exclude-module PIL.ImageFont --exclude-module PIL.ImageCms main.py
           dir dist
 
       - name: Upload artifact
@@ -39,8 +42,8 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'v1.1.1' || github.ref_name }}
-          name: BingWallpaper ${{ github.ref_name == 'main' && 'v1.1.1' || github.ref_name }}
+          tag_name: ${{ github.ref_name == 'main' && 'v1.2.0' || github.ref_name }}
+          name: BingWallpaper ${{ github.ref_name == 'main' && 'v1.2.0' || github.ref_name }}
           body: |
             Bing 4K desktop wallpaper for Windows 10. Portable single exe, no installation, double-click to run.
 
@@ -50,6 +53,8 @@ jobs:
             - Main area split in two: left shows the 7 thumbnails (click one to set it as wallpaper), right shows the selected picture's info (title, description/location, author) with a clickable detail link that opens in the browser
             - Left / Right buttons and arrow keys also switch between the 7 pictures and apply them
             - Optional start-at-login (background sync + set today's wallpaper)
+            - Single instance: double-clicking again brings the already-open window to the front instead of opening a second copy
+            - Slimmer build: unused Pillow plugins excluded, same features
 
             Download BingWallpaper.exe below and run it. No installation needed.
           files: dist/BingWallpaper.exe
