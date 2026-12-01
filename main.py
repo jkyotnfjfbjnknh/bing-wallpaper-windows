@@ -28,7 +28,7 @@ from bing_core import KEEP_DAYS, list_local, load_metadata, parse_copyright, syn
 
 APP_NAME = "BingWallpaper"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 
 def appdata_dir() -> Path:
@@ -150,8 +150,8 @@ def run_gui() -> None:
 
     root = tk.Tk()
     root.title(f"Bing 4K 壁纸 - 最近7天  v{VERSION}")
-    root.geometry("1120x700")
-    root.minsize(900, 560)
+    root.geometry("1120x640")
+    root.minsize(900, 520)
 
     state = {"paths": list_local(folder), "index": 0, "busy": False,
              "thumb_photos": [], "thumb_widgets": []}
@@ -159,18 +159,44 @@ def run_gui() -> None:
         state["index"] = len(state["paths"]) - 1
 
     status_var = tk.StringVar(value="就绪")
+    autostart_var = tk.BooleanVar(value=cfg["autostart"])
+    mkt_var = tk.StringVar(value=cfg.get("mkt", "en-US"))
 
-    # --- main split: left thumbnails, right info ---
+    # --- bottom bar FIRST, so it always keeps its place and is never
+    # pushed off screen by the preview area ---
+    status_label = ttk.Label(root, textvariable=status_var, anchor="w", padding=(8, 2))
+    status_label.pack(side="bottom", fill="x")
+    bottom = ttk.Frame(root, padding=(8, 4))
+    bottom.pack(side="bottom", fill="x")
+
+    # --- main split: left thumbnails (scrollable), right info ---
     split = ttk.Frame(root, padding=8)
     split.pack(side="top", fill="both", expand=True)
     split.columnconfigure(0, weight=1)
     split.columnconfigure(1, weight=1)
     split.rowconfigure(0, weight=1)
 
-    left_frame = ttk.LabelFrame(split, text="最近7天（点击小图设为壁纸）", padding=6)
+    left_frame = ttk.LabelFrame(split, text="最近7天（点击小图设为壁纸，可滚动）", padding=6)
     left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-    thumbs_frame = tk.Frame(left_frame)
-    thumbs_frame.pack(fill="both", expand=True)
+    # Scrollable thumbnail area: canvas + vertical scrollbar
+    thumbs_canvas = tk.Canvas(left_frame, highlightthickness=0)
+    thumbs_scroll = ttk.Scrollbar(left_frame, orient="vertical", command=thumbs_canvas.yview)
+    thumbs_canvas.configure(yscrollcommand=thumbs_scroll.set)
+    thumbs_scroll.pack(side="right", fill="y")
+    thumbs_canvas.pack(side="left", fill="both", expand=True)
+    thumbs_frame = tk.Frame(thumbs_canvas)
+    thumbs_window = thumbs_canvas.create_window((0, 0), window=thumbs_frame, anchor="nw")
+
+    def _thumbs_configure(_event=None):
+        thumbs_canvas.configure(scrollregion=thumbs_canvas.bbox("all"))
+        thumbs_canvas.itemconfigure(thumbs_window, width=thumbs_canvas.winfo_width())
+    thumbs_frame.bind("<Configure>", _thumbs_configure)
+    thumbs_canvas.bind("<Configure>", _thumbs_configure)
+
+    def _on_mousewheel(event):
+        thumbs_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+    thumbs_canvas.bind("<Enter>", lambda e: thumbs_canvas.bind_all("<MouseWheel>", _on_mousewheel))
+    thumbs_canvas.bind("<Leave>", lambda e: thumbs_canvas.unbind_all("<MouseWheel>"))
 
     right_frame = ttk.LabelFrame(split, text="选中图片信息", padding=10)
     right_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
@@ -224,9 +250,9 @@ def run_gui() -> None:
             tk.Label(thumbs_frame, text="缺少 Pillow，无法显示小图").pack()
             return
         cols = 2
-        thumb_w, thumb_h = 225, 127
+        thumb_w, thumb_h = 200, 113
         for i, p in enumerate(state["paths"]):
-            cell = tk.Frame(thumbs_frame, padx=4, pady=4)
+            cell = tk.Frame(thumbs_frame, padx=4, pady=3)
             cell.grid(row=i // cols, column=i % cols, sticky="n")
             try:
                 img = Image.open(p)
@@ -321,11 +347,7 @@ def run_gui() -> None:
                 root.after(0, fail)
         threading.Thread(target=work, daemon=True).start()
 
-    autostart_var = tk.BooleanVar(value=cfg["autostart"])
-    mkt_var = tk.StringVar(value=cfg.get("mkt", "en-US"))
-
-    bottom = ttk.Frame(root, padding=8)
-    bottom.pack(side="bottom", fill="x")
+    # bottom/status were packed first (above) so they always stay visible
     ttk.Button(bottom, text="◀ 上一张", command=lambda: go(-1)).pack(side="left")
     ttk.Button(bottom, text="下一张 ▶", command=lambda: go(1)).pack(side="left", padx=6)
     ttk.Button(bottom, text="设为壁纸", command=lambda: show_info(apply=True)).pack(side="left", padx=6)
@@ -344,7 +366,6 @@ def run_gui() -> None:
             messagebox.showwarning(APP_NAME, "写入开机自启失败")
 
     ttk.Checkbutton(bottom, text="开机自启", variable=autostart_var, command=on_autostart).pack(side="left", padx=10)
-    ttk.Label(root, textvariable=status_var, anchor="w", padding=(8, 2)).pack(side="bottom", fill="x")
 
     root.bind("<Left>", lambda e: go(-1))
     root.bind("<Right>", lambda e: go(1))
