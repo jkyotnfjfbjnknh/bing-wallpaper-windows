@@ -4,8 +4,12 @@
   (data source approach: https://github.com/niumoo/bing-wallpaper)
 - Keeps only the last 7 days locally, older files are deleted
 - Automatically sets today's picture as the desktop wallpaper
-- Left / Right buttons (and arrow keys) switch between the 7 pictures
-  and immediately apply the selected one as wallpaper
+- Main area is split in two halves:
+  * Left: thumbnails of the last 7 days - click one to set it as wallpaper
+  * Right: information about the selected picture (date, title,
+    description/location, author) with a clickable detail link that
+    opens in the browser
+- Left / Right buttons and arrow keys also switch and apply
 - Optional start-at-login via HKCU Run registry key
 - Run with --background (used by autostart): sync, set today's
   wallpaper, then exit without showing a window
@@ -17,12 +21,14 @@ import json
 import os
 import sys
 import threading
+import webbrowser
 from pathlib import Path
 
-from bing_core import KEEP_DAYS, list_local, load_metadata, sync
+from bing_core import KEEP_DAYS, list_local, load_metadata, parse_copyright, sync
 
 APP_NAME = "BingWallpaper"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+VERSION = "1.1.0"
 
 
 def appdata_dir() -> Path:
@@ -33,8 +39,7 @@ def appdata_dir() -> Path:
 
 
 def default_wallpaper_dir() -> Path:
-    pics = Path.home() / "Pictures" / "BingWallpapers"
-    return pics
+    return Path.home() / "Pictures" / "BingWallpapers"
 
 
 def load_config() -> dict:
@@ -60,7 +65,6 @@ def save_config(cfg: dict) -> None:
 # ---------- Windows wallpaper ----------
 
 def set_wallpaper(path: Path) -> bool:
-    """Set desktop wallpaper on Windows (Fill style)."""
     if sys.platform != "win32":
         return False
     try:
@@ -81,11 +85,8 @@ def set_wallpaper(path: Path) -> bool:
 
 def exe_command() -> str:
     if getattr(sys, "frozen", False):
-        exe = sys.executable
-    else:
-        exe = sys.executable
-        return f'"{exe}" "{Path(__file__).resolve()}" --background'
-    return f'"{exe}" --background'
+        return f'"{sys.executable}" --background'
+    return f'"{sys.executable}" "{Path(__file__).resolve()}" --background'
 
 
 def set_autostart(enabled: bool) -> bool:
@@ -124,9 +125,8 @@ def do_background_sync() -> None:
     try:
         paths = sync(folder, mkt=cfg.get("mkt", "en-US"))
         if paths:
-            set_wallpaper(paths[-1])  # newest = today
+            set_wallpaper(paths[-1])
     except Exception:
-        # Offline at boot etc. - fall back to newest local file if any
         paths = list_local(folder)
         if paths:
             set_wallpaper(paths[-1])
@@ -149,71 +149,147 @@ def run_gui() -> None:
     folder.mkdir(parents=True, exist_ok=True)
 
     root = tk.Tk()
-    root.title("Bing 4K 壁纸 - 最近7天")
-    root.geometry("980x680")
-    root.minsize(760, 520)
+    root.title(f"Bing 4K 壁纸 - 最近7天  v{VERSION}")
+    root.geometry("1120x700")
+    root.minsize(900, 560)
 
-    state = {"paths": list_local(folder), "index": 0, "photo": None, "busy": False}
+    state = {"paths": list_local(folder), "index": 0, "busy": False,
+             "thumb_photos": [], "thumb_widgets": []}
     if state["paths"]:
         state["index"] = len(state["paths"]) - 1
 
     status_var = tk.StringVar(value="就绪")
-    title_var = tk.StringVar(value="")
-    date_var = tk.StringVar(value="")
-    autostart_var = tk.BooleanVar(value=cfg["autostart"])
-    mkt_var = tk.StringVar(value=cfg.get("mkt", "en-US"))
 
-    top = ttk.Frame(root, padding=8)
-    top.pack(side="top", fill="x")
-    ttk.Label(top, textvariable=date_var, font=("Segoe UI", 11, "bold")).pack(side="left")
-    ttk.Label(top, textvariable=title_var, font=("Segoe UI", 11)).pack(side="left", padx=10)
+    # --- main split: left thumbnails, right info ---
+    split = ttk.Frame(root, padding=8)
+    split.pack(side="top", fill="both", expand=True)
+    split.columnconfigure(0, weight=1)
+    split.columnconfigure(1, weight=1)
+    split.rowconfigure(0, weight=1)
 
-    canvas_frame = ttk.Frame(root)
-    canvas_frame.pack(side="top", fill="both", expand=True, padx=8, pady=4)
-    label = ttk.Label(canvas_frame, anchor="center")
-    label.pack(fill="both", expand=True)
+    left_frame = ttk.LabelFrame(split, text="最近7天（点击小图设为壁纸）", padding=6)
+    left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+    thumbs_frame = tk.Frame(left_frame)
+    thumbs_frame.pack(fill="both", expand=True)
+
+    right_frame = ttk.LabelFrame(split, text="选中图片信息", padding=10)
+    right_frame.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+
+    info_title = tk.StringVar(value="")
+    info_date = tk.StringVar(value="")
+    info_desc = tk.StringVar(value="")
+    info_author = tk.StringVar(value="")
+    info_copyright = tk.StringVar(value="")
+    info_file = tk.StringVar(value="")
+    info_link = tk.StringVar(value="")
+
+    ttk.Label(right_frame, textvariable=info_date, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+    ttk.Label(right_frame, textvariable=info_title, font=("Segoe UI", 14, "bold"),
+              wraplength=460, justify="left").pack(anchor="w", pady=(4, 10))
+    ttk.Label(right_frame, text="内容 / 拍摄地", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+    ttk.Label(right_frame, textvariable=info_desc, wraplength=460, justify="left").pack(anchor="w", pady=(0, 8))
+    ttk.Label(right_frame, text="作者", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+    ttk.Label(right_frame, textvariable=info_author, wraplength=460, justify="left").pack(anchor="w", pady=(0, 8))
+    ttk.Label(right_frame, text="版权", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+    ttk.Label(right_frame, textvariable=info_copyright, wraplength=460, justify="left").pack(anchor="w", pady=(0, 8))
+    ttk.Label(right_frame, textvariable=info_file, wraplength=460, justify="left").pack(anchor="w", pady=(0, 12))
+
+    link_label = tk.Label(right_frame, textvariable=info_link, fg="#0563c1",
+                          cursor="hand2", font=("Segoe UI", 11, "underline"),
+                          wraplength=460, justify="left")
+    link_label.pack(anchor="w")
 
     def current_path():
         if not state["paths"]:
             return None
         return state["paths"][state["index"]]
 
-    def show_current(apply: bool = False):
+    def open_detail(_event=None):
         p = current_path()
         if p is None:
-            title_var.set("暂无图片，请点击「立即同步」")
-            date_var.set("")
-            label.configure(image="", text="暂无图片")
             return
         meta = load_metadata(folder)
-        info = meta.get(p.stem, {})
-        date_var.set(f"{p.stem}  ({state['index'] + 1}/{len(state['paths'])})")
-        title_var.set(info.get("title", "") or info.get("copyright", ""))
+        url = (meta.get(p.stem, {}) or {}).get("copyrightlink", "")
+        if url:
+            webbrowser.open(url)
+
+    link_label.bind("<Button-1>", open_detail)
+
+    def refresh_thumbs():
+        for w in thumbs_frame.winfo_children():
+            w.destroy()
+        state["thumb_photos"] = []
+        state["thumb_widgets"] = []
+        if not has_pil:
+            tk.Label(thumbs_frame, text="缺少 Pillow，无法显示小图").pack()
+            return
+        cols = 2
+        thumb_w, thumb_h = 225, 127
+        for i, p in enumerate(state["paths"]):
+            cell = tk.Frame(thumbs_frame, padx=4, pady=4)
+            cell.grid(row=i // cols, column=i % cols, sticky="n")
+            try:
+                img = Image.open(p)
+                img.thumbnail((thumb_w, thumb_h))
+                photo = ImageTk.PhotoImage(img)
+                state["thumb_photos"].append(photo)
+            except Exception:
+                photo = None
+            selected = (i == state["index"])
+            lbl = tk.Label(cell, image=photo, text=p.stem if photo is None else "",
+                           borderwidth=4, relief="solid" if selected else "flat",
+                           bg="#2b7cd3" if selected else "#cccccc", cursor="hand2")
+            lbl.pack()
+            tk.Label(cell, text=p.stem + ("（已选）" if selected else ""),
+                     fg="#0563c1" if selected else "black",
+                     font=("Segoe UI", 9, "bold" if selected else "normal")).pack()
+            lbl.bind("<Button-1>", lambda e, idx=i: select(idx, apply=True))
+            state["thumb_widgets"].append(lbl)
+
+    def show_info(apply: bool = False):
+        p = current_path()
+        if p is None:
+            info_date.set("暂无图片")
+            info_title.set("请点击「立即同步」下载最近7天壁纸")
+            info_desc.set("")
+            info_author.set("")
+            info_copyright.set("")
+            info_file.set("")
+            info_link.set("")
+            refresh_thumbs()
+            return
+        meta = load_metadata(folder)
+        info = meta.get(p.stem, {}) or {}
+        desc, author = parse_copyright(info.get("copyright", ""))
+        info_date.set(f"日期：{p.stem}（第 {state['index'] + 1} 张 / 共 {len(state['paths'])} 张）")
+        info_title.set(info.get("title", "") or "（无标题，同步后更新）")
+        info_desc.set(desc or "（暂无，同步后更新）")
+        info_author.set(author or "（暂无）")
+        info_copyright.set(info.get("copyright", "") or "（暂无）")
+        extra = ""
         if has_pil:
             try:
-                w = max(label.winfo_width(), 640)
-                h = max(label.winfo_height(), 360)
-                img = Image.open(p)
-                img.thumbnail((w - 10, h - 10))
-                photo = ImageTk.PhotoImage(img)
-                state["photo"] = photo
-                label.configure(image=photo, text="")
-            except Exception as e:
-                label.configure(image="", text=str(e))
-        else:
-            label.configure(image="", text=str(p))
+                with Image.open(p) as im:
+                    extra = f"，{im.size[0]}x{im.size[1]}"
+            except Exception:
+                extra = ""
+        info_file.set(f"文件：{p.name}，{p.stat().st_size / 1024 / 1024:.1f} MB{extra}")
+        info_link.set("详情链接：点击打开必应详情页" if info.get("copyrightlink") else "详情链接：（同步后可用）")
+        refresh_thumbs()
         if apply:
             if set_wallpaper(p):
                 status_var.set(f"已设为桌面壁纸：{p.name}")
             else:
                 status_var.set("设置壁纸失败（非 Windows 或系统拒绝）")
 
-    def go(delta: int):
+    def select(idx: int, apply: bool = True):
         if not state["paths"]:
             return
-        state["index"] = (state["index"] + delta) % len(state["paths"])
-        # Spec: switching left/right sets that picture as wallpaper
-        show_current(apply=True)
+        state["index"] = idx % len(state["paths"])
+        show_info(apply=apply)
+
+    def go(delta: int):
+        select(state["index"] + delta, apply=True)
 
     def do_sync():
         if state["busy"]:
@@ -229,7 +305,7 @@ def run_gui() -> None:
                     state["index"] = len(paths) - 1 if paths else 0
                     state["busy"] = False
                     if paths:
-                        show_current(apply=True)
+                        show_info(apply=True)
                         status_var.set(f"同步完成，共 {len(paths)} 张，已设置今日壁纸")
                     else:
                         status_var.set("同步完成，但没有可用图片")
@@ -240,22 +316,23 @@ def run_gui() -> None:
                     state["paths"] = list_local(folder)
                     if state["paths"]:
                         state["index"] = len(state["paths"]) - 1
-                        show_current(apply=False)
+                        show_info(apply=False)
                     status_var.set(f"同步失败：{e}")
                 root.after(0, fail)
         threading.Thread(target=work, daemon=True).start()
+
+    autostart_var = tk.BooleanVar(value=cfg["autostart"])
+    mkt_var = tk.StringVar(value=cfg.get("mkt", "en-US"))
 
     bottom = ttk.Frame(root, padding=8)
     bottom.pack(side="bottom", fill="x")
     ttk.Button(bottom, text="◀ 上一张", command=lambda: go(-1)).pack(side="left")
     ttk.Button(bottom, text="下一张 ▶", command=lambda: go(1)).pack(side="left", padx=6)
-    ttk.Button(bottom, text="设为壁纸", command=lambda: show_current(apply=True)).pack(side="left", padx=6)
+    ttk.Button(bottom, text="设为壁纸", command=lambda: show_info(apply=True)).pack(side="left", padx=6)
     ttk.Button(bottom, text="立即同步", command=do_sync).pack(side="left", padx=6)
     ttk.Button(bottom, text="打开文件夹", command=lambda: os.startfile(str(folder)) if sys.platform == "win32" else None).pack(side="left", padx=6)
-
     ttk.Label(bottom, text="市场").pack(side="left", padx=(14, 2))
-    mkt_box = ttk.Combobox(bottom, textvariable=mkt_var, values=["en-US", "zh-CN"], width=7, state="readonly")
-    mkt_box.pack(side="left")
+    ttk.Combobox(bottom, textvariable=mkt_var, values=["en-US", "zh-CN"], width=7, state="readonly").pack(side="left")
 
     def on_autostart():
         ok = set_autostart(bool(autostart_var.get()))
@@ -267,15 +344,12 @@ def run_gui() -> None:
             messagebox.showwarning(APP_NAME, "写入开机自启失败")
 
     ttk.Checkbutton(bottom, text="开机自启", variable=autostart_var, command=on_autostart).pack(side="left", padx=10)
-
     ttk.Label(root, textvariable=status_var, anchor="w", padding=(8, 2)).pack(side="bottom", fill="x")
 
     root.bind("<Left>", lambda e: go(-1))
     root.bind("<Right>", lambda e: go(1))
-    root.bind("<Configure>", lambda e: show_current(apply=False))
 
-    # Startup: show local first, then sync in background and set today's wallpaper
-    show_current(apply=False)
+    show_info(apply=False)
     root.after(400, do_sync)
     root.mainloop()
 
